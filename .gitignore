@@ -1,0 +1,7 @@
+firmware/build/
+tests/unit/test_gpio
+tests/unit/test_uart
+tests/unit/test_timer
+log.html
+report.html
+robot_output.xml
