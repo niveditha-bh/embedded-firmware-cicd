@@ -18,7 +18,7 @@ jobs:
     steps:
       # 1. Download source code and Unity submodule
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           submodules: recursive
 
@@ -54,7 +54,7 @@ jobs:
       # 6. Upload generated files
       - name: Upload firmware and reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: firmware-build-artifacts
           path: |
