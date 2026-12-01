@@ -12,38 +12,60 @@ on:
 
 jobs:
   firmware-ci:
-    name: Build and Unit Test
-    runs-on: ubuntu-latest
+    name: Build, Unit Test and Simulation
+    runs-on: ubuntu-24.04
 
     steps:
-      # 1. Download source code and Unity submodule
+      # 1. Checkout repository and Unity submodule
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
           submodules: recursive
 
-      # 2. Install embedded development tools
-      - name: Install ARM GCC
+      # 2. Install system build dependencies
+      - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             build-essential \
-            gcc-arm-none-eabi \
-            binutils-arm-none-eabi \
-            libnewlib-arm-none-eabi
+            binutils \
+            libnewlib-arm-none-eabi \
+            curl \
+            xz-utils
 
-      # 3. Compile embedded firmware
+      # 3. Install exact ARM GCC 14.2.1 toolchain
+      - name: Install ARM GCC 14.2.1
+        run: |
+          TOOLCHAIN_URL="https://developer.arm.com/-/media/Files/downloads/gnu/14.2.rel1/binrel/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi.tar.xz"
+
+          curl -fL "$TOOLCHAIN_URL" \
+            -o "$RUNNER_TEMP/arm-toolchain.tar.xz"
+
+          mkdir -p "$RUNNER_TEMP/arm-toolchain"
+
+          tar -xJf "$RUNNER_TEMP/arm-toolchain.tar.xz" \
+            -C "$RUNNER_TEMP/arm-toolchain"
+
+          echo "$RUNNER_TEMP/arm-toolchain/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi/bin" >> "$GITHUB_PATH"
+
+      # 4. Verify compiler version
+      - name: Check ARM GCC version
+        run: |
+          arm-none-eabi-gcc --version
+          arm-none-eabi-gcc -dumpmachine
+
+      # 5. Build firmware
       - name: Build firmware
         run: make -C firmware
 
-      # 4. Save firmware memory information
+      # 6. Generate firmware size report
       - name: Generate firmware size report
         run: |
           mkdir -p reports
           arm-none-eabi-size firmware/build/firmware.elf \
             > reports/size.txt
 
-      # 5. Execute Unity unit tests
+      # 7. Run Unity unit tests
       - name: Run unit tests
         run: |
           mkdir -p reports
@@ -51,7 +73,48 @@ jobs:
           make -C tests/unit 2>&1 \
             | tee reports/unit_test_results.txt
 
-      # 6. Upload generated files
+      # 8. Set up Python
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.14.4'
+
+      # 9. Install Renode Python dependencies
+      - name: Install Renode Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r cicd/requirements-renode.txt
+
+      # 10. Install Renode 1.17.1
+      - name: Install Renode
+        run: |
+          mkdir -p "$RUNNER_TEMP/renode"
+
+          curl -fL \
+            https://github.com/renode/renode/releases/download/v1.17.1/renode-1.17.1.linux-portable.tar.gz \
+            -o "$RUNNER_TEMP/renode.tar.gz"
+
+          tar -xzf "$RUNNER_TEMP/renode.tar.gz" \
+            -C "$RUNNER_TEMP/renode" \
+            --strip-components=1
+
+          echo "$RUNNER_TEMP/renode" >> "$GITHUB_PATH"
+
+      # 11. Verify Renode
+      - name: Verify Renode
+        run: |
+          renode --version
+          renode-test --help
+
+      # 12. Run Renode simulation tests
+      - name: Run Renode simulation tests
+        run: |
+          mkdir -p reports
+          set -o pipefail
+          renode-test simulation/renode/boot.robot 2>&1 \
+            | tee reports/renode_test_results.txt
+
+      # 13. Upload firmware and diagnostic reports
       - name: Upload firmware and reports
         if: always()
         uses: actions/upload-artifact@v6
@@ -63,4 +126,9 @@ jobs:
             firmware/build/firmware.bin
             firmware/build/firmware.map
             reports/
+            logs/
+            snapshots/
+            robot_output.xml
+            log.html
+            report.html
           if-no-files-found: warn
